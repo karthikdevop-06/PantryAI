@@ -17,8 +17,12 @@ const {
   createSeedCookedLogs,
 } = require('../data/seedData');
 
-const STORE_FILE = path.join(__dirname, '..', 'data', 'store.json');
+const os = require('os');
+const STORE_FILE = process.env.VERCEL
+  ? path.join(os.tmpdir(), 'pantryai-store.json')
+  : path.join(__dirname, '..', 'data', 'store.json');
 const DEMO_EMAIL = 'demo@pantryai.app';
+let memoryStoreCache = null;
 
 function genId() {
   return crypto.randomBytes(8).toString('hex');
@@ -62,29 +66,43 @@ function createEmptyJsonStore() {
 }
 
 function readJsonStore() {
+  if (memoryStoreCache) return memoryStoreCache;
   if (!fs.existsSync(STORE_FILE)) {
     const initial = createEmptyJsonStore();
-    fs.writeFileSync(STORE_FILE, JSON.stringify(initial, null, 2), 'utf-8');
+    memoryStoreCache = initial;
+    try {
+      fs.mkdirSync(path.dirname(STORE_FILE), { recursive: true });
+      fs.writeFileSync(STORE_FILE, JSON.stringify(initial, null, 2), 'utf-8');
+    } catch {
+      // safe read-only fallback — stay in memory
+    }
     return initial;
   }
   try {
     const parsed = JSON.parse(fs.readFileSync(STORE_FILE, 'utf-8'));
-    // Migrate legacy pre-auth store shape cleanly
     if (!Array.isArray(parsed.users) || !Array.isArray(parsed.profiles)) {
       const migrated = createEmptyJsonStore();
-      fs.writeFileSync(STORE_FILE, JSON.stringify(migrated, null, 2), 'utf-8');
+      memoryStoreCache = migrated;
+      writeJsonStore(migrated);
       return migrated;
     }
+    memoryStoreCache = parsed;
     return parsed;
   } catch {
     const initial = createEmptyJsonStore();
-    fs.writeFileSync(STORE_FILE, JSON.stringify(initial, null, 2), 'utf-8');
+    memoryStoreCache = initial;
     return initial;
   }
 }
 
 function writeJsonStore(data) {
-  fs.writeFileSync(STORE_FILE, JSON.stringify(data, null, 2), 'utf-8');
+  memoryStoreCache = data;
+  try {
+    fs.mkdirSync(path.dirname(STORE_FILE), { recursive: true });
+    fs.writeFileSync(STORE_FILE, JSON.stringify(data, null, 2), 'utf-8');
+  } catch {
+    // safe read-only fallback — keep updated memoryStoreCache
+  }
 }
 
 // -------- Users & Auth --------
